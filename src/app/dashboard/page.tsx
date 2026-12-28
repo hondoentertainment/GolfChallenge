@@ -17,6 +17,8 @@ interface League {
   id: string;
   name: string;
   invite_code: string;
+  season: string;
+  archived: boolean;
   member_count: number;
 }
 
@@ -228,7 +230,12 @@ export default function DashboardPage() {
             {leagues.map((league) => (
               <Link key={league.id} href={`/leagues/${league.id}`}
                 className="bg-surface rounded-xl p-5 sm:p-6 border border-border hover:border-primary transition-colors group">
-                <h3 className="text-lg font-bold group-hover:text-primary">{league.name}</h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-lg font-bold group-hover:text-primary">{league.name}</h3>
+                  <span className={`text-xs px-2 py-0.5 rounded-full shrink-0 ${league.archived ? "bg-surface-alt text-muted" : "bg-primary/10 text-primary"}`}>
+                    {league.season.slice(-4)}{league.archived ? " final" : ""}
+                  </span>
+                </div>
                 <div className="flex items-center gap-4 mt-3 text-sm text-muted">
                   <span>{league.member_count} player{league.member_count !== 1 ? "s" : ""}</span>
                   <span className="font-mono bg-surface-alt px-2 py-0.5 rounded">{league.invite_code}</span>

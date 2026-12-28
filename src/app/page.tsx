@@ -6,7 +6,7 @@ import Link from "next/link";
 
 type RecapPayload = {
   recap: {
-    tournament: { name: string; course: string; purse: number };
+    tournament: { name: string; start_date: string; course: string; purse: number };
     results: { golfer_name: string; position: string; prize_money: number }[];
   } | null;
   upcoming: { name: string; start_date: string; course: string } | null;
@@ -79,9 +79,9 @@ function RecapSection() {
 
   return (
     <section className="max-w-6xl mx-auto px-6 py-16">
-      <h2 className="text-3xl font-bold text-center mb-8">Last Week&apos;s Results</h2>
+      <h2 className="text-3xl font-bold text-center mb-8">Latest Results</h2>
       <div className="bg-surface rounded-xl p-8 border border-border">
-        <h3 className="text-xl font-bold mb-1">{tournament.name}</h3>
+        <h3 className="text-xl font-bold mb-1">{tournament.name} {tournament.start_date.slice(0, 4)}</h3>
         <p className="text-muted text-sm mb-4">{tournament.course}</p>
         {results.length === 0 ? (
           <p className="text-sm text-muted text-center py-6">

@@ -19,7 +19,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ lea
       return NextResponse.json({ error: 'Only the league commissioner can do this' }, { status: 403 });
     }
 
-    const { action, targetUserId } = await req.json();
+    const { action, targetUserId, name } = await req.json();
 
     switch (action) {
       case 'remove_member': {
@@ -39,7 +39,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ lea
         return NextResponse.json({ message: 'Commissioner transferred' });
       }
       case 'rename_league': {
-        const { name } = await req.json().catch(() => ({ name: undefined }));
         if (!name) return NextResponse.json({ error: 'name required' }, { status: 400 });
         await execute('UPDATE leagues SET name = $1 WHERE id = $2', [name, leagueId]);
         return NextResponse.json({ message: 'League renamed' });

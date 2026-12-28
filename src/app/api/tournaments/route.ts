@@ -19,7 +19,7 @@ export async function GET() {
     // Fetch field for current/upcoming tournament
     let fieldGolferIds: string[] = [];
     try {
-      fieldGolferIds = await getFieldGolferIds();
+      fieldGolferIds = currentTournament ? await getFieldGolferIds(currentTournament.start_date) : [];
     } catch { /* fallback to empty = show all */ }
 
     return NextResponse.json({

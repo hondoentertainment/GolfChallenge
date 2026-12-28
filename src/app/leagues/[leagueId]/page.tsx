@@ -11,10 +11,10 @@ import { useLiveLeaderboard } from "@/hooks/useLiveLeaderboard";
 import { getGolferPhotoUrl, getGolferInitials } from "@/lib/golfer-photos";
 
 interface User { id: string; username: string; is_admin?: boolean; }
-interface League { id: string; name: string; invite_code: string; created_by: string; }
+interface League { id: string; name: string; invite_code: string; created_by: string; season: string; }
 interface Member { user_id: string; username: string; }
 interface Payout { position: number; prizeMoney: number; }
-interface Tournament { id: string; name: string; start_date: string; end_date: string; course: string; location: string; purse: number; payouts?: Payout[]; }
+interface Tournament { id: string; name: string; start_date: string; end_date: string; course: string; location: string; purse: number; purseEstimated?: boolean; payouts?: Payout[]; }
 interface Golfer { id: string; name: string; world_ranking: number; country: string; }
 interface PickDetail { id: string; user_id: string; username: string; golfer_name: string; tournament_name: string; prize_money: number; golfer_id: string; position: string | null; score: string | null; }
 interface PickOrderEntry { userId: string; username: string; position: number; deadline: string; }
@@ -27,7 +27,13 @@ interface TournamentResults { tournamentId: string; tournamentName: string; resu
 
 function formatMoney(n: number): string { return n >= 1e6 ? "$" + (n / 1e6).toFixed(2) + "M" : "$" + n.toLocaleString("en-US"); }
 function formatPurse(n: number): string { return n >= 1e6 ? "$" + (n / 1e6).toFixed(0) + "M" : "$" + n.toLocaleString(); }
+function formatEventPurse(t: Tournament): string { return formatPurse(t.purse) + (t.purseEstimated ? " (est.)" : ""); }
 function formatDate(s: string): string { return new Date(s + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }); }
+/** Label for the league's current event, which may not have started yet. */
+function eventStatus(t: Tournament): string {
+  const today = new Date().toISOString().slice(0, 10);
+  return today < t.start_date ? "Next" : today > t.end_date ? "Final" : "Live";
+}
 function ordinal(n: number): string { const s = ["th","st","nd","rd"]; const v = n % 100; return n + (s[(v-20)%10] || s[v] || s[0]); }
 
 type Tab = "pick" | "standings" | "schedule" | "payouts" | "h2h" | "history" | "chat" | "season";
@@ -39,6 +45,10 @@ export default function LeaguePage() {
 
   const [user, setUser] = useState<User | null>(null);
   const [league, setLeague] = useState<League | null>(null);
+  const [seasonLabel, setSeasonLabel] = useState("");
+  const [nextSeason, setNextSeason] = useState<{ label: string; leagueId: string | null } | null>(null);
+  const [renewing, setRenewing] = useState(false);
+  const [renewError, setRenewError] = useState("");
   const [members, setMembers] = useState<Member[]>([]);
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [currentTournament, setCurrentTournament] = useState<Tournament | null>(null);
@@ -122,8 +132,10 @@ export default function LeaguePage() {
         if (!authRes.user) { router.push("/login"); return; }
         setUser(authRes.user);
         setLeague(leagueRes.league);
+        setSeasonLabel(leagueRes.seasonLabel || "");
+        setNextSeason(leagueRes.nextSeason ?? null);
         setMembers(leagueRes.members || []);
-        setTournaments(golferRes.tournaments || []);
+        setTournaments(tournamentRes.tournaments || []);
         setCurrentTournament(tournamentRes.currentTournament);
         setGolfers(golferRes.golfers || []);
         setFieldGolferIds(golferRes.fieldGolferIds || []);
@@ -225,7 +237,7 @@ export default function LeaguePage() {
   }
   async function loadTournamentResults() {
     try {
-      const res = await fetch("/api/tournaments/results");
+      const res = await fetch(`/api/tournaments/results?season=${league?.season ?? ""}`);
       if (res.ok) { const d = await res.json(); setTournamentResults(d.results || []); }
     } catch { /* ignore */ }
   }
@@ -236,6 +248,16 @@ export default function LeaguePage() {
       if (res.ok) setGolferForm(await res.json());
     } catch { /* ignore */ }
     finally { setGolferFormLoading(false); }
+  }
+  async function startNextSeason() {
+    setRenewing(true); setRenewError("");
+    try {
+      const res = await fetch(`/api/leagues/${leagueId}/renew`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) { setRenewError(data.error); return; }
+      router.push(`/leagues/${data.league.id}`);
+    } catch { setRenewError("Could not start the new season"); }
+    finally { setRenewing(false); }
   }
   function copyInviteUrl() {
     if (inviteUrl) { navigator.clipboard.writeText(inviteUrl); setCopiedInvite(true); setTimeout(() => setCopiedInvite(false), 2000); }
@@ -306,7 +328,7 @@ export default function LeaguePage() {
           <div>
             <h1 className="text-xl sm:text-2xl font-bold">{league?.name}</h1>
             <p className="text-muted text-xs sm:text-sm mt-1">
-              Masters &rarr; U.S. Open &middot; {members.length} player{members.length !== 1 ? "s" : ""} &mdash; {members.map(m => m.username).join(", ")}
+              {seasonLabel} season &middot; Masters &rarr; U.S. Open &middot; {members.length} player{members.length !== 1 ? "s" : ""} &mdash; {members.map(m => m.username).join(", ")}
             </p>
           </div>
           <div className="flex flex-wrap gap-2 self-start">
@@ -325,6 +347,29 @@ export default function LeaguePage() {
             )}
           </div>
         </div>
+
+        {nextSeason && (
+          <div className="bg-accent/10 rounded-xl p-4 sm:p-5 border border-accent/30 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="font-semibold">The {seasonLabel} season is over.</p>
+              <p className="text-sm text-muted">
+                {nextSeason.leagueId
+                  ? `This league has moved on to ${nextSeason.label}.`
+                  : league?.created_by === user?.id
+                    ? `Start ${nextSeason.label} with the same players. These results stay here.`
+                    : `Your commissioner can start ${nextSeason.label} with the same players.`}
+              </p>
+              {renewError && <p className="text-danger text-sm mt-1">{renewError}</p>}
+            </div>
+            {nextSeason.leagueId ? (
+              <Link href={`/leagues/${nextSeason.leagueId}`} className="bg-primary text-white px-5 py-2.5 rounded-lg font-semibold text-sm text-center">Go to {nextSeason.label}</Link>
+            ) : league?.created_by === user?.id && (
+              <button onClick={startNextSeason} disabled={renewing} className="bg-primary text-white px-5 py-2.5 rounded-lg font-semibold text-sm disabled:opacity-50">
+                {renewing ? "Starting..." : `Start ${nextSeason.label} season`}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Tabs - scrollable on mobile */}
         <div className="flex gap-1 mb-6 bg-surface-alt rounded-lg p-1 overflow-x-auto">
@@ -359,7 +404,7 @@ export default function LeaguePage() {
                         <div key={t.id} className={`flex items-center justify-between px-4 sm:px-6 py-2.5 text-sm ${isCurrent ? "bg-primary/5" : ""}`}>
                           <div className="flex items-center gap-3 min-w-0">
                             <span className={`text-xs w-16 shrink-0 ${isPast ? "text-muted" : isCurrent ? "text-primary font-medium" : "text-muted"}`}>
-                              {isCurrent ? "Live" : formatDate(t.start_date)}
+                              {isCurrent ? eventStatus(t) : formatDate(t.start_date)}
                             </span>
                             <span className="text-muted truncate hidden sm:inline">{t.name.replace(' Tournament', '').replace('Championship', 'Champ.')}</span>
                             {pick ? (
@@ -388,14 +433,14 @@ export default function LeaguePage() {
                 className="w-full px-4 py-2 rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary text-sm">
                 <option value="">Select tournament...</option>
                 {tournaments.map(t => (
-                  <option key={t.id} value={t.id}>{t.name} ({formatDate(t.start_date)} - {formatDate(t.end_date)}){currentTournament?.id === t.id ? " \u2190 Current" : ""}</option>
+                  <option key={t.id} value={t.id}>{t.name} ({formatDate(t.start_date)} - {formatDate(t.end_date)}){currentTournament?.id === t.id ? ` \u2190 ${eventStatus(t)}` : ""}</option>
                 ))}
               </select>
               {selectedTournamentData && (
                 <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-muted">
                   <span>{selectedTournamentData.course}</span>
                   <span>{selectedTournamentData.location}</span>
-                  <span className="font-semibold text-accent">{formatPurse(selectedTournamentData.purse)} purse</span>
+                  <span className="font-semibold text-accent">{formatEventPurse(selectedTournamentData)} purse</span>
                   {selectedTournamentData.payouts && <span className="text-primary font-medium">Winner: {formatMoney(selectedTournamentData.payouts[0]?.prizeMoney || 0)}</span>}
                 </div>
               )}
@@ -828,10 +873,10 @@ export default function LeaguePage() {
                   className={`w-full text-left bg-surface rounded-xl p-4 sm:p-5 border transition-colors ${isCurrent ? "border-primary bg-primary/5" : isPast ? "border-border opacity-60" : "border-border hover:border-primary"}`}>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-2"><h3 className="font-semibold text-sm sm:text-base">{t.name}</h3>{isCurrent && <span className="text-xs bg-primary text-white px-2 py-0.5 rounded-full">Current</span>}</div>
+                      <div className="flex items-center gap-2"><h3 className="font-semibold text-sm sm:text-base">{t.name}</h3>{isCurrent && <span className="text-xs bg-primary text-white px-2 py-0.5 rounded-full">{eventStatus(t)}</span>}</div>
                       <p className="text-xs sm:text-sm text-muted mt-1">{t.course} &middot; {t.location}</p>
                     </div>
-                    <div className="sm:text-right"><p className="text-xs sm:text-sm font-medium">{formatDate(t.start_date)} - {formatDate(t.end_date)}</p><p className="text-xs sm:text-sm text-accent font-semibold">{formatPurse(t.purse)}</p></div>
+                    <div className="sm:text-right"><p className="text-xs sm:text-sm font-medium">{formatDate(t.start_date)} - {formatDate(t.end_date)}</p><p className="text-xs sm:text-sm text-accent font-semibold">{formatEventPurse(t)}</p></div>
                   </div>
                 </button>
               );
@@ -851,7 +896,7 @@ export default function LeaguePage() {
                   <div className="bg-surface-alt px-4 sm:px-6 py-3 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                     <div>
                       <h3 className="font-bold text-sm sm:text-base">{t.name}</h3>
-                      <p className="text-xs sm:text-sm text-muted">{formatPurse(t.purse)} total purse</p>
+                      <p className="text-xs sm:text-sm text-muted">{formatEventPurse(t)} total purse</p>
                     </div>
                     {hasResults && <span className="text-xs bg-success/10 text-success px-2 py-0.5 rounded-full font-medium">Results In</span>}
                   </div>

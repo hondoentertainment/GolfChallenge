@@ -44,13 +44,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ leag
         g2.name as p2_golfer,
         COALESCE(tr2.prize_money, 0)::int as p2_prize
       FROM tournaments t
+      JOIN leagues l ON l.id = $1 AND l.season = t.season
       LEFT JOIN picks pk1 ON pk1.tournament_id = t.id AND pk1.league_id = $1 AND pk1.user_id = $2
       LEFT JOIN picks pk2 ON pk2.tournament_id = t.id AND pk2.league_id = $1 AND pk2.user_id = $3
       LEFT JOIN golfers g1 ON pk1.golfer_id = g1.id
       LEFT JOIN golfers g2 ON pk2.golfer_id = g2.id
       LEFT JOIN tournament_results tr1 ON tr1.tournament_id = t.id AND tr1.golfer_id = pk1.golfer_id
       LEFT JOIN tournament_results tr2 ON tr2.tournament_id = t.id AND tr2.golfer_id = pk2.golfer_id
-      WHERE t.season = '2025-2026' AND (pk1.id IS NOT NULL OR pk2.id IS NOT NULL)
+      WHERE pk1.id IS NOT NULL OR pk2.id IS NOT NULL
       ORDER BY t.start_date ASC
     `, [leagueId, player1, player2]);
 

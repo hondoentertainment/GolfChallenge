@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { canAccessMetricsReview } from '@/lib/metrics-review-access';
+import { CHALLENGE_SEASON } from '@/lib/challenge-season';
 import { ensureSeeded } from '@/lib/seed';
 import { query } from '@/lib/db';
 import { getTournaments, getLeaguePicks } from '@/lib/picks';
@@ -64,20 +65,22 @@ export async function GET() {
   try {
     const [ci, tournamentList, leaguesWithPicks, resultCounts] = await Promise.all([
       fetchLatestCiRun(),
-      getTournaments('2025-2026'),
+      getTournaments(),
       query<{ id: string; name: string }>(
         `SELECT DISTINCT l.id, l.name
          FROM leagues l
          INNER JOIN picks p ON p.league_id = l.id
-         WHERE (l.archived IS NULL OR l.archived = FALSE) AND l.season = '2025-2026'
+         WHERE (l.archived IS NULL OR l.archived = FALSE) AND l.season = $1
          ORDER BY l.name ASC`,
+        [CHALLENGE_SEASON],
       ),
       query<{ tournament_id: string; cnt: string }>(
         `SELECT tournament_id, COUNT(*)::text AS cnt
          FROM tournament_results tr
          JOIN tournaments t ON t.id = tr.tournament_id
-         WHERE t.season = '2025-2026'
+         WHERE t.season = $1
          GROUP BY tournament_id`,
+        [CHALLENGE_SEASON],
       ),
     ]);
 
@@ -168,7 +171,7 @@ export async function GET() {
           }
         : null,
       leagues,
-      season: '2025-2026',
+      season: CHALLENGE_SEASON,
     });
   } catch (e) {
     return NextResponse.json(

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
-import { getLeague, getLeagueMembers, isLeagueMember } from '@/lib/leagues';
+import { getActiveSeason, getSeason } from '@/lib/challenge-season';
+import { getLeague, getLeagueMembers, getNextSeasonLeague, isLeagueMember } from '@/lib/leagues';
 import { ensureSeeded } from '@/lib/seed';
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ leagueId: string }> }) {
@@ -20,7 +21,18 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ leag
     const league = await getLeague(leagueId);
     const members = await getLeagueMembers(leagueId);
 
-    return NextResponse.json({ league, members });
+    if (!league) return NextResponse.json({ error: 'League not found' }, { status: 404 });
+
+    const active = getActiveSeason();
+    const next = league.season === active.id ? null : await getNextSeasonLeague(leagueId);
+
+    return NextResponse.json({
+      league,
+      members,
+      seasonLabel: getSeason(league.season).label,
+      // Set only when this league belongs to a finished season.
+      nextSeason: league.season === active.id ? null : { label: active.label, leagueId: next?.id ?? null },
+    });
   } catch {
     return NextResponse.json({ error: 'Failed to fetch league' }, { status: 500 });
   }

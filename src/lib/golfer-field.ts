@@ -7,6 +7,7 @@ interface ESPNFieldCompetitor {
 
 interface ESPNFieldResponse {
   events: {
+    date: string;
     competitions: {
       competitors: ESPNFieldCompetitor[];
     }[];
@@ -15,7 +16,7 @@ interface ESPNFieldResponse {
 
 const ESPN_PGA_URL = 'https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard';
 
-export async function fetchTournamentField(): Promise<string[]> {
+export async function fetchTournamentField(startDate: string): Promise<string[]> {
   try {
     const res = await fetch(ESPN_PGA_URL, { next: { revalidate: 3600 } }); // cache 1 hour
     if (!res.ok) return [];
@@ -23,6 +24,9 @@ export async function fetchTournamentField(): Promise<string[]> {
 
     const names: string[] = [];
     for (const event of data.events || []) {
+      // ESPN lists whichever event is on this week, which may not be the one being picked.
+      const daysApart = Math.abs(Date.parse(event.date) - Date.parse(startDate)) / 86_400_000;
+      if (!(daysApart <= 2)) continue;
       for (const comp of event.competitions || []) {
         for (const c of comp.competitors || []) {
           if (c.athlete?.displayName) {
@@ -40,8 +44,8 @@ export async function fetchTournamentField(): Promise<string[]> {
 // Match field names against our golfer database
 import { query } from './db';
 
-export async function getFieldGolferIds(): Promise<string[]> {
-  const fieldNames = await fetchTournamentField();
+export async function getFieldGolferIds(startDate: string): Promise<string[]> {
+  const fieldNames = await fetchTournamentField(startDate);
   if (fieldNames.length === 0) return []; // empty = show all (fallback)
 
   const golfers = await query<{ id: string; name: string }>('SELECT id, name FROM golfers');

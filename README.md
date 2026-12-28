@@ -2,12 +2,14 @@
 
 [![CI](https://github.com/hondoentertainment/GolfChallenge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hondoentertainment/GolfChallenge/actions/workflows/ci.yml)
 
-Head-to-head PGA Tour pick'em platform. League members each pick one golfer per tournament — that golfer's prize money counts toward the player's season total. Most money at the end of the season wins.
+Head-to-head PGA Tour pick'em platform. League members each pick one golfer per tournament — that golfer's prize money counts toward the player's season total. Most money at the end of the season wins. A season is ten events, from the Masters to the U.S. Open.
+
+The active season is **2027**. When a season ends, the commissioner opens the league page and starts the next one with the same players. The finished league keeps its picks and standings.
 
 ## Stack
 
 - **Next.js 16** (App Router, React 19)
-- **Neon Postgres** (serverless via `@neondatabase/serverless`)
+- **Neon Postgres** (serverless via `@neondatabase/serverless`; a `localhost` `DATABASE_URL` uses `pg`)
 - **JWT auth** via `jose` + bcryptjs
 - **Tailwind CSS v4**
 - **Resend** for email (optional)
@@ -21,7 +23,17 @@ cp .env.example .env.local  # fill in DATABASE_URL, JWT_SECRET, etc.
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open [http://localhost:3000](http://localhost:3000). Any Postgres on your machine works, for example
+`DATABASE_URL=postgresql://user:password@localhost/golf`. The first request creates the tables and loads the
+schedule, the golfers and the 2026 results that are in the repo.
+
+## Adding a season
+
+1. Add the schedule to `src/lib/pga-schedule.ts` and register it in `SEASON_SCHEDULES`. Mark purses that are not announced yet with `purseEstimated`.
+2. Add a row to `CHALLENGE_SEASONS` in `src/lib/challenge-season.ts`. New leagues join it from its `opensOn` date.
+3. Update `PGA_GOLFERS` from the current world ranking. Existing databases pick up new players and rankings on the next start.
+
+Code that serves a league must use `league.season`. `CHALLENGE_SEASON` is for crons and admin jobs, which work on the active season.
 
 ## Scripts
 
@@ -30,7 +42,7 @@ Open [http://localhost:3000](http://localhost:3000).
 | `npm run dev` | Start Next.js dev server |
 | `npm run build` | Production build |
 | `npm start` | Run the built app |
-| `npm test` | Jest test suite (99 tests) |
+| `npm test` | Jest test suite |
 | `npm test -- --coverage` | Generate coverage report into `coverage/` |
 | `npm run lint` | ESLint |
 

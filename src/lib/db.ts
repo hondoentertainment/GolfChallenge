@@ -1,8 +1,20 @@
-import { Pool, type PoolClient } from '@neondatabase/serverless';
+import { Pool as NeonPool, type PoolClient } from '@neondatabase/serverless';
+import { Pool as PgPool } from 'pg';
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-});
+/** Neon's driver only speaks to Neon, so a database on this machine needs the standard one. */
+function isLocalDatabase(url: string | undefined): boolean {
+  if (!url) return false;
+  try {
+    return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+const connectionString = process.env.DATABASE_URL;
+const pool = isLocalDatabase(connectionString)
+  ? (new PgPool({ connectionString }) as unknown as NeonPool)
+  : new NeonPool({ connectionString });
 
 /** INSERT/UPDATE/DELETE; rowCount is 0 for INSERT … ON CONFLICT DO NOTHING when skipped. */
 export async function executeWithRowCount(text: string, params?: unknown[]): Promise<number> {
@@ -172,6 +184,9 @@ export async function initializeDb() {
     `DO $$ BEGIN ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN DEFAULT FALSE; EXCEPTION WHEN duplicate_column THEN NULL; END $$`,
     `DO $$ BEGIN ALTER TABLE leagues ADD COLUMN IF NOT EXISTS archived BOOLEAN DEFAULT FALSE; EXCEPTION WHEN duplicate_column THEN NULL; END $$`,
     `DO $$ BEGIN ALTER TABLE picks ADD COLUMN IF NOT EXISTS is_missed BOOLEAN DEFAULT FALSE; EXCEPTION WHEN duplicate_column THEN NULL; END $$`,
+    // The league this one continues from. Unique, so a season can only be renewed once.
+    `ALTER TABLE leagues ADD COLUMN IF NOT EXISTS previous_league_id TEXT REFERENCES leagues(id)`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_leagues_previous ON leagues(previous_league_id) WHERE previous_league_id IS NOT NULL`,
     // Auto-promote admin by env var
     `DO $$ BEGIN
       IF current_setting('app.admin_email', TRUE) IS NOT NULL AND current_setting('app.admin_email', TRUE) != '' THEN

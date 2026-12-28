@@ -17,7 +17,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ leag
     if (!league) return NextResponse.json({ error: 'League not found' }, { status: 404 });
 
     const standings = await getLeagueStandings(leagueId);
-    const tournaments = await getTournaments();
+    const tournaments = await getTournaments(league.season);
 
     // Check if season is complete (all tournaments have ended)
     const today = new Date().toISOString().split('T')[0];

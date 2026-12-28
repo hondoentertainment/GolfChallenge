@@ -42,7 +42,7 @@ const ESPN_SCHEDULE_URL = 'https://site.api.espn.com/apis/site/v2/sports/golf/pg
 // Known ESPN event IDs for the challenge season (2026 calendar schedule; wraparound DB label 2025-2026).
 // Sourced from `scoreboard?dates=YYYYMMDD` on each event's Thursday; keeps historical summary
 // working after the event leaves the live board. Unlisted names still use discoverESPNEventId().
-export const ESPN_EVENT_IDS: Record<string, string> = {
+const ESPN_EVENT_IDS_2026: Record<string, string> = {
   'Masters Tournament': '401811941',
   'RBC Heritage': '401811942',
   'Cadillac Championship': '401811944',
@@ -55,14 +55,21 @@ export const ESPN_EVENT_IDS: Record<string, string> = {
   'U.S. Open': '401811952',
 };
 
-// In-memory cache for dynamically discovered event IDs. Keyed by tournament name.
+/** ESPN gives every playing of an event its own id, so a known id only fits its own year. */
+export function knownEspnEventId(tournamentName: string, startDate?: string): string | undefined {
+  return startDate?.startsWith('2026-') ? ESPN_EVENT_IDS_2026[tournamentName] : undefined;
+}
+
+// In-memory cache for dynamically discovered event IDs. Keyed by tournament name and start date.
 const discoveredEventIds = new Map<string, string>();
 
 // Discover a tournament's ESPN event ID by scanning ESPN's scoreboard with a
 // date filter. Falls back to null if not found. Cached after first discovery.
 export async function discoverESPNEventId(tournamentName: string, startDate?: string): Promise<string | null> {
-  if (ESPN_EVENT_IDS[tournamentName]) return ESPN_EVENT_IDS[tournamentName];
-  if (discoveredEventIds.has(tournamentName)) return discoveredEventIds.get(tournamentName)!;
+  const known = knownEspnEventId(tournamentName, startDate);
+  if (known) return known;
+  const cacheKey = `${tournamentName}|${startDate ?? ''}`;
+  if (discoveredEventIds.has(cacheKey)) return discoveredEventIds.get(cacheKey)!;
 
   try {
     // ESPN accepts ?dates=YYYYMMDD to filter the scoreboard by date
@@ -78,7 +85,7 @@ export async function discoverESPNEventId(tournamentName: string, startDate?: st
       const name = normalize(event.name || event.shortName || '');
       if (name.includes(target.slice(0, 15)) || target.includes(name.slice(0, 15))) {
         const id = String(event.id);
-        discoveredEventIds.set(tournamentName, id);
+        discoveredEventIds.set(cacheKey, id);
         return id;
       }
     }
@@ -555,8 +562,7 @@ export async function populateHistoricalTournament(
   if (!tournament) return { populated: 0, skipped: 0, errors: ['Tournament not found'], auditWarnings: 0 };
 
   // Fix 2: fall back to discovery when the ID isn't in the hardcoded map
-  const eventId = ESPN_EVENT_IDS[tournament.name]
-    ?? await discoverESPNEventId(tournament.name, tournament.start_date);
+  const eventId = await discoverESPNEventId(tournament.name, tournament.start_date);
   if (!eventId) {
     return { populated: 0, skipped: 0, errors: [`No ESPN event ID for ${tournament.name} (tried discovery)`], auditWarnings: 0 };
   }
