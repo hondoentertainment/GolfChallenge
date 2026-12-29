@@ -6,7 +6,6 @@ jest.mock('@/lib/db', () => ({
 
 import { query } from '@/lib/db';
 import { auditAllPickValues } from '@/lib/picks';
-import { CHALLENGE_SEASON, CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER } from '@/lib/challenge-season';
 import { CHALLENGE_PUBLISHED_PAYOUT_BY_TOURNAMENT } from '@/lib/challenge-published-payouts-2026';
 import { allocatePurseByFinishPositions } from '@/lib/pga-schedule';
 
@@ -41,7 +40,7 @@ describe('auditAllPickValues payout drift vs media tables', () => {
       .mockResolvedValueOnce(driftRowsForTournament(publishedName, purse))
       .mockResolvedValueOnce([]);
 
-    const report = await auditAllPickValues(CHALLENGE_SEASON);
+    const report = await auditAllPickValues('2025-2026');
 
     expect(report.payoutDrifts).toHaveLength(0);
     expect(report.payoutDriftsIgnoredForMedia).toBe(1);
@@ -62,7 +61,7 @@ describe('auditAllPickValues payout drift vs media tables', () => {
       .mockResolvedValueOnce(rows)
       .mockResolvedValueOnce([]);
 
-    const report = await auditAllPickValues(CHALLENGE_SEASON);
+    const report = await auditAllPickValues('2025-2026');
 
     expect(report.payoutDrifts).toHaveLength(1);
     expect(report.payoutDriftsIgnoredForMedia).toBe(0);
@@ -75,9 +74,9 @@ describe('auditAllPickValues payout drift vs media tables', () => {
   test('passes season and start-date bound into SQL', async () => {
     mockQuery.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
 
-    await auditAllPickValues(CHALLENGE_SEASON);
+    await auditAllPickValues('2025-2026');
 
-    expect(mockQuery.mock.calls[0][1]).toEqual([CHALLENGE_SEASON, CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER]);
-    expect(mockQuery.mock.calls[1][1]).toEqual([CHALLENGE_SEASON, CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER]);
+    expect(mockQuery.mock.calls[0][1]).toEqual(['2025-2026', '2026-01-01']);
+    expect(mockQuery.mock.calls[1][1]).toEqual(['2025-2026', '2026-01-01']);
   });
 });

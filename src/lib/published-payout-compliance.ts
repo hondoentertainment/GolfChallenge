@@ -49,7 +49,7 @@ export async function auditPublishedPayoutCompliance(
   );
 
   for (const t of tournaments) {
-    const published = CHALLENGE_PUBLISHED_PAYOUT_BY_TOURNAMENT[t.name];
+    const published = publishedPayoutTable(t.name, CHALLENGE_SEASON);
     if (!published) {
       tournamentsWithoutPublishedTable.push(t.name);
       continue;
@@ -93,9 +93,17 @@ export async function auditPublishedPayoutCompliance(
   };
 }
 
-/** True when we have a transcribed media payout table for this tournament name. */
-export function hasPublishedPayoutTable(tournamentName: string): boolean {
-  return CHALLENGE_PUBLISHED_PAYOUT_BY_TOURNAMENT[tournamentName] != null;
+/** Season the transcribed tables were published for. The same events return every year. */
+const PUBLISHED_PAYOUT_SEASON = '2025-2026';
+
+function publishedPayoutTable(tournamentName: string, season: string): Record<string, number> | undefined {
+  if (season !== PUBLISHED_PAYOUT_SEASON) return undefined;
+  return CHALLENGE_PUBLISHED_PAYOUT_BY_TOURNAMENT[tournamentName];
+}
+
+/** True when we have a transcribed media payout table for this event in this season. */
+export function hasPublishedPayoutTable(tournamentName: string, season: string): boolean {
+  return publishedPayoutTable(tournamentName, season) != null;
 }
 
 /**
@@ -112,14 +120,14 @@ export async function auditPublishedPayoutComplianceForTournament(
   mismatches: PublishedPayoutMismatch[];
   missingInDb: PublishedPayoutMissingRow[];
 }> {
-  const t = await queryOne<{ id: string; name: string }>(
-    'SELECT id, name FROM tournaments WHERE id = $1',
+  const t = await queryOne<{ id: string; name: string; season: string }>(
+    'SELECT id, name, season FROM tournaments WHERE id = $1',
     [tournamentId],
   );
   if (!t) {
     return { applicable: false, tournamentName: '', ok: true, mismatches: [], missingInDb: [] };
   }
-  const published = CHALLENGE_PUBLISHED_PAYOUT_BY_TOURNAMENT[t.name];
+  const published = publishedPayoutTable(t.name, t.season);
   if (!published) {
     return { applicable: false, tournamentName: t.name, ok: true, mismatches: [], missingInDb: [] };
   }
@@ -175,7 +183,8 @@ export async function applyPublishedPayoutComplianceForTournament(
 }> {
   let updated = 0;
   const skippedNoRow: { tournament: string; golfer: string; published: number }[] = [];
-  const published = CHALLENGE_PUBLISHED_PAYOUT_BY_TOURNAMENT[tournamentName];
+  const t = await queryOne<{ season: string }>('SELECT season FROM tournaments WHERE id = $1', [tournamentId]);
+  const published = t ? publishedPayoutTable(tournamentName, t.season) : undefined;
   if (!published) return { updated: 0, skippedNoRow };
 
   for (const [pubLabel, pubAmt] of Object.entries(published)) {

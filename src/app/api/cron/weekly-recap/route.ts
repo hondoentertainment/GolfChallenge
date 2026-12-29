@@ -1,7 +1,7 @@
 import { verifyCronAuth } from '@/lib/cron-auth';
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
-import { getTournaments, getLeagueStandings, getLeaguePicks } from '@/lib/picks';
+import { getTournaments, getTournamentToRecap, getLeagueStandings, getLeaguePicks } from '@/lib/picks';
 import { sendWeeklyRecapEmail } from '@/lib/email';
 import { ensureSeeded } from '@/lib/seed';
 
@@ -12,13 +12,12 @@ export async function GET(req: NextRequest) {
   await ensureSeeded();
   try {
     const tournaments = await getTournaments();
-    // Find the most recently completed tournament
-    const today = new Date().toISOString().split('T')[0];
-    const lastTournament = tournaments.filter(t => t.end_date < today).pop();
-    if (!lastTournament) return NextResponse.json({ message: 'No completed tournament' });
+    const lastTournament = getTournamentToRecap(tournaments);
+    if (!lastTournament) return NextResponse.json({ message: 'No tournament finished in the last week' });
 
     const leagues = await query<{ id: string; name: string }>(
-      'SELECT id, name FROM leagues WHERE archived = FALSE'
+      'SELECT id, name FROM leagues WHERE archived = FALSE AND season = $1',
+      [lastTournament.season]
     );
     let sent = 0;
 

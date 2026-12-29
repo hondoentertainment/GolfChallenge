@@ -12,7 +12,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ golf
     );
     if (!golfer) return NextResponse.json({ error: 'Golfer not found' }, { status: 404 });
 
-    const seasonResults = await query<{
+    // The last ten challenge events, across seasons, so form is useful before the Masters too.
+    const formResults = await query<{
       tournament_name: string;
       position: string;
       prize_money: number;
@@ -22,18 +23,19 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ golf
       SELECT t.name as tournament_name, tr.position, tr.prize_money::int, tr.score, t.start_date
       FROM tournament_results tr
       JOIN tournaments t ON tr.tournament_id = t.id
-      WHERE tr.golfer_id = $1 AND t.season = $2
+      WHERE tr.golfer_id = $1 
       ORDER BY t.start_date DESC
-    `, [golferId, '2025-2026']);
+      LIMIT 10
+    `, [golferId]);
 
-    const recentResults = seasonResults.slice(0, 5);
+    const recentResults = formResults.slice(0, 5);
 
-    const seasonTotalEarnings = seasonResults.reduce((s, r) => s + (r.prize_money || 0), 0);
-    const seasonEvents = seasonResults.length;
+    const totalEarnings = formResults.reduce((s, r) => s + (r.prize_money || 0), 0);
+    const events = formResults.length;
     const recentEarnings = recentResults.reduce((s, r) => s + (r.prize_money || 0), 0);
     const avgEarnings = recentResults.length > 0 ? Math.round(recentEarnings / recentResults.length) : 0;
 
-    const top10s = seasonResults.filter(r => {
+    const top10s = formResults.filter(r => {
       const pos = parseInt(r.position?.replace('T', '') || '999');
       return pos <= 10;
     }).length;
@@ -42,10 +44,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ golf
       golfer,
       recentResults,
       stats: {
-        totalEarnings: seasonTotalEarnings,
+        totalEarnings,
         avgEarnings,
         top10s,
-        events: seasonEvents,
+        events,
       },
     });
   } catch {

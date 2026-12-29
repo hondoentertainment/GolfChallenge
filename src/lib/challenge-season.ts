@@ -1,12 +1,41 @@
 /**
- * One wraparound label in Postgres for the “2026” PGA Challenge: every event in
- * `PGA_SCHEDULE_2025_2026` runs on calendar 2026 (Masters–U.S. Open).
+ * Every season of the challenge. A season runs from the Masters to the U.S. Open in one calendar
+ * year, and `id` is the wraparound label stored in Postgres.
  *
- * Use `CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER` in SQL so payouts, reconcile,
- * and standings ignore any stray tournaments incorrectly tagged with the same
- * season but dated before the challenge window.
+ * To add a season: add its schedule in `pga-schedule.ts` and a row here.
  */
-export const CHALLENGE_SEASON = '2025-2026';
+export interface ChallengeSeason {
+  /** Value of `leagues.season` and `tournaments.season`. */
+  id: string;
+  /** Name shown to players. */
+  label: string;
+  /** Inclusive lower bound on `tournaments.start_date`; stray earlier events are ignored. */
+  startsOnOrAfter: string;
+  /** First day this season is the one new leagues join. */
+  opensOn: string;
+}
 
-/** Inclusive lower bound on `tournaments.start_date` for challenge payouts & picks. */
-export const CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER = '2026-01-01';
+export const CHALLENGE_SEASONS: readonly ChallengeSeason[] = [
+  { id: '2025-2026', label: '2026', startsOnOrAfter: '2026-01-01', opensOn: '2026-01-01' },
+  { id: '2026-2027', label: '2027', startsOnOrAfter: '2027-01-01', opensOn: '2026-12-01' },
+];
+
+/** The latest season that has opened by `date`. */
+export function getActiveSeason(date = new Date()): ChallengeSeason {
+  const today = date.toISOString().slice(0, 10);
+  return [...CHALLENGE_SEASONS].reverse().find((s) => s.opensOn <= today) ?? CHALLENGE_SEASONS[0];
+}
+
+export function getSeason(id: string): ChallengeSeason {
+  const season = CHALLENGE_SEASONS.find((s) => s.id === id);
+  if (!season) throw new Error(`Unknown challenge season: ${id}`);
+  return season;
+}
+
+/**
+ * The active season when this server instance started. Crons and admin jobs use it. Anything that
+ * belongs to a league must use that league's own season, so finished leagues keep their results.
+ */
+export const CHALLENGE_SEASON = getActiveSeason().id;
+
+export const CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER = getActiveSeason().startsOnOrAfter;

@@ -1,43 +1,32 @@
 import { NextResponse } from 'next/server';
-import { getTournaments } from '@/lib/picks';
+import { getTournaments, type Tournament } from '@/lib/picks';
 import { query, queryOne } from '@/lib/db';
 import { ensureSeeded } from '@/lib/seed';
-
-const ACTIVE_SEASON = '2025-2026';
 
 // Public endpoint - no auth required
 export async function GET() {
   await ensureSeeded();
   try {
-    const tournaments = await getTournaments(ACTIVE_SEASON);
+    const tournaments = await getTournaments();
     const today = new Date().toISOString().split('T')[0];
     const upcoming = tournaments.find((t) => t.start_date > today) ?? null;
 
-    // Most recent finished event that has results (avoids empty recap when only some events are seeded)
-    const lastWithResults = await queryOne<{ id: string }>(
-      `SELECT t.id
+    // Most recent finished event that has results. Before the Masters that is last season's.
+    const lastTournament = await queryOne<Tournament>(
+      `SELECT t.*
        FROM tournaments t
-       WHERE t.season = $1 AND t.end_date < $2
+       WHERE t.end_date < $1
          AND EXISTS (SELECT 1 FROM tournament_results tr WHERE tr.tournament_id = t.id)
        ORDER BY t.end_date DESC
        LIMIT 1`,
-      [ACTIVE_SEASON, today]
+      [today]
     );
 
-    if (!lastWithResults) {
-      return NextResponse.json({
-        recap: null,
-        upcoming,
-        noRecapReason: 'no_completed_events_with_results' as const,
-      });
-    }
-
-    const lastTournament = tournaments.find((t) => t.id === lastWithResults.id);
     if (!lastTournament) {
       return NextResponse.json({
         recap: null,
         upcoming,
-        noRecapReason: 'tournament_not_found' as const,
+        noRecapReason: 'no_completed_events_with_results' as const,
       });
     }
 

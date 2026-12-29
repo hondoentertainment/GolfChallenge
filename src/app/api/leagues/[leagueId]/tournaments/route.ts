@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
-import { isLeagueMember } from '@/lib/leagues';
+import { getLeague, isLeagueMember } from '@/lib/leagues';
 import { getTournaments, getCurrentTournament } from '@/lib/picks';
+import { findScheduledTournament, getTournamentPayouts } from '@/lib/pga-schedule';
 import { ensureSeeded } from '@/lib/seed';
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ leagueId: string }> }) {
@@ -18,8 +19,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ leag
       return NextResponse.json({ error: 'Not a member of this league' }, { status: 403 });
     }
 
-    const tournaments = await getTournaments();
-    const currentTournament = await getCurrentTournament();
+    const league = await getLeague(leagueId);
+    if (!league) return NextResponse.json({ error: 'League not found' }, { status: 404 });
+
+    const tournaments = (await getTournaments(league.season)).map((t) => ({
+      ...t,
+      purseEstimated: findScheduledTournament(league.season, t.name)?.purseEstimated ?? false,
+      payouts: getTournamentPayouts(t.purse, t.name),
+    }));
+    const currentTournament = await getCurrentTournament(league.season);
 
     return NextResponse.json({ tournaments, currentTournament });
   } catch {

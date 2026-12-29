@@ -1,6 +1,6 @@
 import { query, queryOne, execute } from './db';
 import { CHALLENGE_SEASON, CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER } from './challenge-season';
-import { PGA_SCHEDULE_2025_2026, parsePosition, calculatePrizeMoney } from './pga-schedule';
+import { findScheduledTournament, parsePosition, calculatePrizeMoney } from './pga-schedule';
 import { syncTournamentResults, populateHistoricalTournament } from './pga-data';
 import {
   getTournament,
@@ -18,7 +18,7 @@ export const EVENT_PIPELINE_STAGES = [
   {
     id: 'schedule',
     label: 'Schedule & purse',
-    description: 'Tournament row matches in-repo dates, venue, and purse (PGA_SCHEDULE_2025_2026).',
+    description: 'Tournament row matches in-repo dates, venue, and purse (SEASON_SCHEDULES).',
   },
   {
     id: 'leaderboard',
@@ -57,13 +57,13 @@ function eventPhase(t: { start_date: string; end_date: string }): PipelineEventP
   return 'upcoming';
 }
 
-function scheduleGate(t: { name: string; purse: number; start_date: string; end_date: string }): {
+function scheduleGate(t: { name: string; season: string; purse: number; start_date: string; end_date: string }): {
   ok: boolean;
   detail: string;
 } {
-  const s = PGA_SCHEDULE_2025_2026.find((x) => x.name === t.name);
+  const s = findScheduledTournament(t.season, t.name);
   if (!s) {
-    return { ok: false, detail: 'Tournament name not found in PGA_SCHEDULE_2025_2026' };
+    return { ok: false, detail: 'Tournament name not found in its season schedule' };
   }
   if (t.purse !== s.purse) {
     return { ok: false, detail: `Purse DB ${t.purse} ≠ schedule ${s.purse}` };
@@ -287,7 +287,7 @@ export async function getEventPipelineState(tournamentId: string): Promise<{
   } else {
     tmStatus = 'ready';
   }
-  const mediaNote = hasPublishedPayoutTable(t.name)
+  const mediaNote = hasPublishedPayoutTable(t.name, t.season)
     ? ' + transcribed media overlay'
     : ' (no media table for this event)';
   stages.push({
@@ -338,7 +338,7 @@ export async function syncOneTournamentFromScheduleRow(tournamentId: string): Pr
 }> {
   const t = await getTournament(tournamentId);
   if (!t) return { ok: false, summary: 'Tournament not found' };
-  const s = PGA_SCHEDULE_2025_2026.find((x) => x.name === t.name);
+  const s = findScheduledTournament(t.season, t.name);
   if (!s) return { ok: false, summary: `No schedule entry for "${t.name}"` };
 
   await execute(
@@ -405,7 +405,7 @@ export async function runEventPipelineStage(
     if (!t) return { ok: false, summary: 'Tournament not found' };
     const rec = await recalculateTournamentResultPayoutsFromPurse(tournamentId);
     let media = { updated: 0, skippedNoRow: [] as { tournament: string; golfer: string; published: number }[] };
-    if (hasPublishedPayoutTable(t.name)) {
+    if (hasPublishedPayoutTable(t.name, t.season)) {
       media = await applyPublishedPayoutComplianceForTournament(tournamentId, t.name);
     }
     const leagues = await query<{ league_id: string }>(

@@ -1,4 +1,5 @@
-import { query, queryOne, execute } from './db';
+import { query, queryOne, execute, withTransaction } from './db';
+import { CHALLENGE_SEASON, getActiveSeason } from './challenge-season';
 import { v4 as uuidv4 } from 'uuid';
 
 export interface League {
@@ -7,6 +8,8 @@ export interface League {
   invite_code: string;
   created_by: string;
   season: string;
+  archived?: boolean;
+  previous_league_id?: string | null;
   created_at: string;
 }
 
@@ -27,7 +30,7 @@ function generateInviteCode(): string {
   return code;
 }
 
-export async function createLeague(name: string, createdBy: string, season = '2025-2026'): Promise<League> {
+export async function createLeague(name: string, createdBy: string, season = CHALLENGE_SEASON): Promise<League> {
   const id = uuidv4();
   const inviteCode = generateInviteCode();
   const memberId = uuidv4();
@@ -106,4 +109,46 @@ export async function isLeagueMember(leagueId: string, userId: string): Promise<
     [leagueId, userId]
   );
   return !!row;
+}
+
+/** The league that continues this one in a later season, if the commissioner has started it. */
+export async function getNextSeasonLeague(leagueId: string): Promise<League | null> {
+  return queryOne<League>('SELECT * FROM leagues WHERE previous_league_id = $1', [leagueId]);
+}
+
+/**
+ * Start a league again in the active season with the same name, commissioner and members.
+ * The old league keeps its picks and standings. Calling it twice returns the same new league.
+ */
+export async function renewLeague(league: League): Promise<League> {
+  const season = getActiveSeason().id;
+  if (league.season === season) throw new Error('This league is already in the current season');
+
+  await withTransaction(async (client) => {
+    const inserted = await client.query(
+      `INSERT INTO leagues (id, name, invite_code, created_by, season, previous_league_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (previous_league_id) WHERE previous_league_id IS NOT NULL DO NOTHING
+       RETURNING id`,
+      [uuidv4(), league.name, generateInviteCode(), league.created_by, season, league.id],
+    );
+    const newId = inserted.rows[0]?.id as string | undefined;
+    if (!newId) return;
+
+    const members = await client.query(
+      'SELECT user_id, joined_at FROM league_members WHERE league_id = $1 ORDER BY joined_at ASC',
+      [league.id],
+    );
+    for (const m of members.rows as { user_id: string; joined_at: string }[]) {
+      // Keep joined_at: it sets the pick order.
+      await client.query(
+        'INSERT INTO league_members (id, league_id, user_id, joined_at) VALUES ($1, $2, $3, $4)',
+        [uuidv4(), newId, m.user_id, m.joined_at],
+      );
+    }
+  });
+
+  const renewed = await getNextSeasonLeague(league.id);
+  if (!renewed) throw new Error('Could not start the new season');
+  return renewed;
 }

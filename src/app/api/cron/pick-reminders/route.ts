@@ -1,6 +1,6 @@
 import { verifyCronAuth } from '@/lib/cron-auth';
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentTournament, getPickOrder, markMissedPicks, canUserPick } from '@/lib/picks';
+import { getCurrentTournament, getPickOrder, isPickReminderDue, markMissedPicks, canUserPick } from '@/lib/picks';
 import { query, queryOne } from '@/lib/db';
 import { CHALLENGE_SEASON } from '@/lib/challenge-season';
 import { sendPickReminderEmail } from '@/lib/email';
@@ -16,8 +16,9 @@ export async function GET(req: NextRequest) {
     const tournament = await getCurrentTournament();
     if (!tournament) return NextResponse.json({ message: 'No upcoming tournament' });
 
-    // Get all leagues
-    const leagues = await query<{ id: string }>('SELECT id FROM leagues WHERE archived = FALSE');
+    const leagues = isPickReminderDue(tournament.start_date)
+      ? await query<{ id: string }>('SELECT id FROM leagues WHERE archived = FALSE AND season = $1', [tournament.season])
+      : [];
     let reminded = 0;
 
     for (const league of leagues) {

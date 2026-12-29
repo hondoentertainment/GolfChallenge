@@ -22,6 +22,8 @@ import {
   getLeaguePicks,
   recalculateTournamentResultPayoutsFromPurse,
   canUserPick,
+  getTournamentToRecap,
+  isPickReminderDue,
 } from './picks';
 import { syncTournamentPursesFromSchedule } from './pga-schedule';
 import { sendPickReminderEmail, sendWeeklyRecapEmail } from './email';
@@ -94,7 +96,9 @@ async function pickRemindersJob(): Promise<JobResult> {
   const tournament = await getCurrentTournament();
   if (!tournament) return { ok: true, summary: 'No upcoming tournament' };
 
-  const leagues = await query<{ id: string }>('SELECT id FROM leagues WHERE archived = FALSE');
+  const leagues = isPickReminderDue(tournament.start_date)
+    ? await query<{ id: string }>('SELECT id FROM leagues WHERE archived = FALSE AND season = $1', [tournament.season])
+    : [];
   let reminded = 0;
 
   for (const league of leagues) {
@@ -136,12 +140,12 @@ async function pickRemindersJob(): Promise<JobResult> {
 
 async function weeklyRecapJob(): Promise<JobResult> {
   const tournaments = await getTournaments();
-  const today = new Date().toISOString().split('T')[0];
-  const lastTournament = tournaments.filter(t => t.end_date < today).pop();
-  if (!lastTournament) return { ok: true, summary: 'No completed tournament' };
+  const lastTournament = getTournamentToRecap(tournaments);
+  if (!lastTournament) return { ok: true, summary: 'No tournament finished in the last week' };
 
   const leagues = await query<{ id: string; name: string }>(
-    'SELECT id, name FROM leagues WHERE archived = FALSE'
+    'SELECT id, name FROM leagues WHERE archived = FALSE AND season = $1',
+    [lastTournament.season]
   );
   let sent = 0;
 
@@ -204,7 +208,7 @@ async function reconcileJob(): Promise<JobResult> {
 }
 
 async function syncScheduleFromCodeJob(): Promise<JobResult> {
-  const rowsUpdated = await syncTournamentPursesFromSchedule('2025-2026');
+  const rowsUpdated = await syncTournamentPursesFromSchedule(CHALLENGE_SEASON);
   return {
     ok: true,
     summary:
@@ -297,7 +301,7 @@ export const JOBS: Record<string, JobDefinition> = {
     name: 'sync-schedule-from-code',
     label: 'Sync schedule from code',
     description:
-      'Update `tournaments` start/end dates, course, location, and purse from `PGA_SCHEDULE_2025_2026` (run after editing the schedule or if DB is stale)',
+      'Update `tournaments` start/end dates, course, location, and purse from the season schedule (run after editing the schedule or if DB is stale)',
     schedule: 'On-demand',
     run: syncScheduleFromCodeJob,
   },

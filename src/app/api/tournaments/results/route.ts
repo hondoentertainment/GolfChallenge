@@ -1,8 +1,10 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { CHALLENGE_SEASON } from '@/lib/challenge-season';
 import { query } from '@/lib/db';
 import { ensureSeeded } from '@/lib/seed';
 
-export async function GET() {
+// `?season=2025-2026` selects a season; the default is the active one.
+export async function GET(req: NextRequest) {
   await ensureSeeded();
   try {
     const rows = await query<{
@@ -27,7 +29,7 @@ export async function GET() {
       JOIN golfers g ON g.id = tr.golfer_id
       WHERE t.season = $1
       ORDER BY t.start_date ASC, tr.prize_money DESC, tr.position ASC
-    `, ['2025-2026']);
+    `, [req.nextUrl.searchParams.get('season') ?? CHALLENGE_SEASON]);
 
     const grouped: Record<
       string,

@@ -18,6 +18,7 @@ jest.mock('@/lib/leagues', () => ({
   getLeagueMembers: jest.fn(),
 }));
 
+import { CHALLENGE_SEASON } from '@/lib/challenge-season';
 import { GET } from '@/app/api/admin/metrics-review/route';
 import { getCurrentUser } from '@/lib/auth';
 import { canAccessMetricsReview } from '@/lib/metrics-review-access';
@@ -115,7 +116,7 @@ describe('GET /api/admin/metrics-review', () => {
     const res = await GET();
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.season).toBe('2025-2026');
+    expect(body.season).toBe(CHALLENGE_SEASON);
     expect(body.ci.testsPassing).toBe(true);
     expect(body.leagues).toHaveLength(1);
     expect(body.leagues[0].players[0].seasonTotal).toBe(1000);

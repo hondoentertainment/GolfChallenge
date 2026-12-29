@@ -2,8 +2,8 @@ import { query, queryOne, execute, withTransaction, executeWithRowCount } from '
 import type { PoolClient } from '@neondatabase/serverless';
 import { cache } from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { CHALLENGE_SEASON, CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER } from './challenge-season';
-import { getLeagueMembers } from './leagues';
+import { CHALLENGE_SEASON, CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER, getSeason } from './challenge-season';
+import { getLeague, getLeagueMembers } from './leagues';
 import { getPickDeadline, calculatePrizeMoney, parsePosition, allocatePurseByFinishPositions, syncTournamentPursesFromSchedule } from './pga-schedule';
 import {
   PRIZE_SOURCE_TIE_TABLE,
@@ -61,7 +61,7 @@ export const getTournaments = cache(async function getTournaments(season = CHALL
     `SELECT * FROM tournaments WHERE season = $1 AND is_excluded = 0
      AND (start_date::date) >= $2::date
      ORDER BY start_date ASC`,
-    [season, CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER],
+    [season, getSeason(season).startsOnOrAfter],
   );
 });
 
@@ -82,7 +82,7 @@ export const getCurrentTournament = cache(async function getCurrentTournament(
     `SELECT * FROM tournaments WHERE season = $1 AND is_excluded = 0
      AND (start_date::date) >= $4::date
      AND start_date <= $2 AND end_date >= $3 LIMIT 1`,
-    [season, today, today, CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER],
+    [season, today, today, getSeason(season).startsOnOrAfter],
   );
 
   if (active) return active;
@@ -91,15 +91,33 @@ export const getCurrentTournament = cache(async function getCurrentTournament(
     `SELECT * FROM tournaments WHERE season = $1 AND is_excluded = 0
      AND (start_date::date) >= $3::date
      AND start_date > $2 ORDER BY start_date ASC LIMIT 1`,
-    [season, today, CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER],
+    [season, today, getSeason(season).startsOnOrAfter],
   );
 
   return upcoming || null;
 });
 
+/** True from two days before the first round until it starts: the window for reminder emails. */
+export function isPickReminderDue(startDate: string, now = new Date()): boolean {
+  const hours = (Date.parse(`${startDate}T12:00:00Z`) - now.getTime()) / 3_600_000;
+  return hours > 0 && hours <= 48;
+}
+
+/** The event to recap: the last one to finish, unless it ended more than a week ago. */
+export function getTournamentToRecap(tournaments: Tournament[], now = new Date()): Tournament | null {
+  const today = now.toISOString().slice(0, 10);
+  const last = tournaments.filter((t) => t.end_date < today).pop();
+  if (!last) return null;
+  const days = (now.getTime() - Date.parse(`${last.end_date}T00:00:00Z`)) / 86_400_000;
+  return days <= 7 ? last : null;
+}
+
 export async function getPickOrder(leagueId: string, tournamentId: string): Promise<{ userId: string; username: string; position: number; deadline: Date }[]> {
+  const league = await getLeague(leagueId);
+  if (!league) return [];
   const members = await getLeagueMembers(leagueId);
-  const tournaments = await getTournaments();
+  // A tournament from another season is not in this list, so it cannot be picked.
+  const tournaments = await getTournaments(league.season);
   const tournamentIndex = tournaments.findIndex(t => t.id === tournamentId);
   const tournament = tournaments[tournamentIndex];
 
@@ -164,6 +182,9 @@ async function evaluatePickEligibility(
   }
 
   const order = await getPickOrder(leagueId, tournamentId);
+  if (order.length === 0) {
+    return { ok: false, reason: "This tournament is not in this league's season" };
+  }
   const userOrder = order.find((o) => o.userId === userId);
 
   if (!userOrder) {
@@ -298,15 +319,14 @@ export async function getLeaguePicks(leagueId: string, tournamentId?: string): P
     JOIN users u ON p.user_id = u.id
     JOIN golfers g ON p.golfer_id = g.id
     JOIN tournaments t ON p.tournament_id = t.id
-      AND t.season = $2
-      AND (t.start_date::date) >= $3::date
+    JOIN leagues l ON l.id = p.league_id AND l.season = t.season
     LEFT JOIN tournament_results tr ON tr.tournament_id = p.tournament_id AND tr.golfer_id = p.golfer_id
     WHERE p.league_id = $1
   `;
-  const params: unknown[] = [leagueId, CHALLENGE_SEASON, CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER];
+  const params: unknown[] = [leagueId];
 
   if (tournamentId) {
-    sql += ' AND p.tournament_id = $4';
+    sql += ' AND p.tournament_id = $2';
     params.push(tournamentId);
   }
 
@@ -334,8 +354,7 @@ export async function getLeagueStandings(leagueId: string): Promise<{ userId: st
         COUNT(p.id) AS pick_count
       FROM picks p
       JOIN tournaments t ON t.id = p.tournament_id
-        AND t.season = $2
-        AND (t.start_date::date) >= $3::date
+      JOIN leagues l ON l.id = p.league_id AND l.season = t.season
       LEFT JOIN tournament_results tr ON tr.tournament_id = p.tournament_id AND tr.golfer_id = p.golfer_id
       WHERE p.league_id = $1
       GROUP BY p.user_id
@@ -346,7 +365,7 @@ export async function getLeagueStandings(leagueId: string): Promise<{ userId: st
     FROM members m
     LEFT JOIN agg a ON a.user_id = m.user_id
     ORDER BY COALESCE(a.total_prize_money, 0) DESC`,
-    [leagueId, CHALLENGE_SEASON, CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER],
+    [leagueId],
   );
 
   return rows.map((r) => ({
@@ -386,7 +405,12 @@ export async function updateTournamentStatus(tournamentId: string, status: strin
 // Mark missed picks for all leagues for a given tournament
 // Called by the pick-reminders cron after final deadline passes
 export async function markMissedPicks(tournamentId: string): Promise<number> {
-  const leagues = await query<{ id: string }>('SELECT DISTINCT id FROM leagues WHERE archived = FALSE');
+  const leagues = await query<{ id: string }>(
+    `SELECT l.id FROM leagues l
+     JOIN tournaments t ON t.id = $1 AND t.season = l.season
+     WHERE l.archived = FALSE`,
+    [tournamentId],
+  );
   let missed = 0;
 
   for (const league of leagues) {
@@ -448,8 +472,7 @@ export async function getCombinedLeaderboard(userId: string): Promise<{ leagueId
         COALESCE(SUM(tr.prize_money), 0) AS total_prize_money
       FROM picks p
       JOIN tournaments t ON t.id = p.tournament_id
-        AND t.season = $2
-        AND (t.start_date::date) >= $3::date
+      JOIN leagues l ON l.id = p.league_id AND l.season = t.season
       LEFT JOIN tournament_results tr ON tr.tournament_id = p.tournament_id AND tr.golfer_id = p.golfer_id
       WHERE p.league_id = ANY($1::text[])
       GROUP BY p.league_id, p.user_id
@@ -459,7 +482,7 @@ export async function getCombinedLeaderboard(userId: string): Promise<{ leagueId
     FROM members m
     LEFT JOIN agg a ON a.league_id = m.league_id AND a.user_id = m.user_id
     ORDER BY m.league_id, COALESCE(a.total_prize_money, 0) DESC`,
-    [leagueIds, CHALLENGE_SEASON, CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER],
+    [leagueIds],
   );
 
   const byLeague = new Map<string, { userId: string; totalPrizeMoney: number }[]>();
@@ -579,10 +602,10 @@ export async function reconcilePickPayouts(): Promise<{ created: number; updated
 
   const tournamentsToRecalc = new Set(orphanedPicks.map((r) => r.tournament_id));
   for (const tid of tournamentsToRecalc) {
-    const t = await queryOne<{ name: string }>(`SELECT name FROM tournaments WHERE id = $1`, [tid]);
+    const t = await queryOne<{ name: string; season: string }>(`SELECT name, season FROM tournaments WHERE id = $1`, [tid]);
     if (!t) continue;
     await recalculateTournamentResultPayoutsFromPurse(tid);
-    if (hasPublishedPayoutTable(t.name)) {
+    if (hasPublishedPayoutTable(t.name, t.season)) {
       await applyPublishedPayoutComplianceForTournament(tid, t.name);
     }
   }
@@ -625,7 +648,7 @@ export async function recalculateTournamentResultPayoutsFromPurse(
  */
 export async function recalculateAllTournamentResultPayoutsFromPurses(
   season = CHALLENGE_SEASON,
-  tournamentStartOnOrAfter = CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER,
+  tournamentStartOnOrAfter = getSeason(season).startsOnOrAfter,
 ): Promise<{ tournamentsWithResults: number; resultRowsUpdated: number }> {
   const tournaments = await query<{ id: string }>(
     `SELECT id FROM tournaments WHERE season = $1 AND (start_date::date) >= $2::date`,
@@ -745,11 +768,11 @@ export async function auditAllPickValues(season = CHALLENGE_SEASON): Promise<Pic
        AND (t.start_date::date) >= $2::date
        AND (t.end_date::date) < CURRENT_DATE
        AND EXISTS (SELECT 1 FROM tournament_results tr WHERE tr.tournament_id = t.id)`,
-    [season, CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER],
+    [season, getSeason(season).startsOnOrAfter],
   );
 
   for (const t of completedTournaments) {
-    const skipTieTableDriftForMedia = hasPublishedPayoutTable(t.name);
+    const skipTieTableDriftForMedia = hasPublishedPayoutTable(t.name, season);
     const rows = await query<{
       id: string;
       position: string;
@@ -814,7 +837,7 @@ export async function auditAllPickValues(season = CHALLENGE_SEASON): Promise<Pic
        AND (t.start_date::date) >= $2::date
        AND (t.end_date::date) < CURRENT_DATE
        AND (p.is_missed IS NOT TRUE)`,
-    [season, CHALLENGE_TOURNAMENTS_START_ON_OR_AFTER],
+    [season, getSeason(season).startsOnOrAfter],
   );
 
   for (const row of picksAudit) {
