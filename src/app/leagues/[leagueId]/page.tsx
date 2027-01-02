@@ -9,6 +9,7 @@ import { buildChartData, getChartPath } from "@/hooks/useEarningsChart";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useLiveLeaderboard } from "@/hooks/useLiveLeaderboard";
 import { getGolferPhotoUrl, getGolferInitials } from "@/lib/golfer-photos";
+import { SeasonPlan } from "./SeasonPlan";
 
 interface User { id: string; username: string; is_admin?: boolean; }
 interface League { id: string; name: string; invite_code: string; created_by: string; season: string; }
@@ -36,7 +37,7 @@ function eventStatus(t: Tournament): string {
 }
 function ordinal(n: number): string { const s = ["th","st","nd","rd"]; const v = n % 100; return n + (s[(v-20)%10] || s[v] || s[0]); }
 
-type Tab = "pick" | "standings" | "schedule" | "payouts" | "h2h" | "history" | "chat" | "season";
+type Tab = "pick" | "plan" | "standings" | "schedule" | "payouts" | "h2h" | "history" | "chat" | "season";
 
 export default function LeaguePage() {
   const router = useRouter();
@@ -284,6 +285,7 @@ export default function LeaguePage() {
 
   const tabs: { key: Tab; label: string }[] = [
     { key: "pick", label: "Pick" },
+    { key: "plan", label: "Plan" },
     { key: "standings", label: "Standings" },
     { key: "history", label: "History" },
     { key: "h2h", label: "H2H" },
@@ -611,6 +613,8 @@ export default function LeaguePage() {
         )}
 
         {/* STANDINGS TAB */}
+        {tab === "plan" && <SeasonPlan leagueId={leagueId} userId={user?.id} />}
+
         {tab === "standings" && (
           <div className="space-y-6">
             {/* Comprehensive earnings table: one row per player, one column per tournament */}
