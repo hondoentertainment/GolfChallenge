@@ -6,6 +6,8 @@ Head-to-head PGA Tour pick'em platform. League members each pick one golfer per 
 
 The active season is **2027**. When a season ends, the commissioner opens the league page and starts the next one with the same players. The finished league keeps its picks and standings.
 
+The **Plan** tab answers the question the one-use rule raises: play the best golfer now, or save them? It plays out the rest of the season 1,500 times, shows each player's chance to win the league, what every pick costs you later, and the best golfer for each event left. Levels come from the world ranking (`src/lib/planner.ts`).
+
 ## Stack
 
 - **Next.js 16** (App Router, React 19)
